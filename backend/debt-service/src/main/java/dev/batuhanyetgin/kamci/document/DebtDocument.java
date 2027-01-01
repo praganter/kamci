@@ -10,6 +10,7 @@ import dev.batuhanyetgin.kamci.enums.PaymentStatus;
 import dev.batuhanyetgin.kamci.enums.PaymentPeriodType;
 import lombok.*;
 import lombok.experimental.SuperBuilder;
+import org.springframework.data.annotation.Version;
 import org.springframework.data.mongodb.core.index.Indexed;
 import org.springframework.data.mongodb.core.mapping.Document;
 import org.springframework.data.mongodb.core.mapping.Field;
@@ -30,6 +31,11 @@ import java.util.stream.Stream;
 @SuperBuilder
 @Document(collection = "debt")
 public class DebtDocument extends BaseDocument {
+
+    /** Lets MongoDB reject a save that is based on stale data. */
+    @Version
+    @Field("version")
+    private Long version;
 
     @Field("name")
     private String name;

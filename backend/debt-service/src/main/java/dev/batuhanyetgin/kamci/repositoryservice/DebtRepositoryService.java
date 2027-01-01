@@ -6,6 +6,7 @@ import dev.batuhanyetgin.kamci.enums.DebtStatus;
 import dev.batuhanyetgin.kamci.enums.PaymentStatus;
 import dev.batuhanyetgin.kamci.repository.DebtRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -26,8 +27,18 @@ public class DebtRepositoryService {
         return debtRepository.save(debtDocument);
     }
 
+    /** Saves the debt, or throws a conflict when someone else changed it since it was read. */
     public DebtDocument update(final DebtDocument debtDocument) {
-        return debtRepository.save(debtDocument);
+        if (debtDocument.getVersion() == null) {
+            // Spring Data would insert a document without a version instead of updating it.
+            debtRepository.initVersion(debtDocument.getId());
+            debtDocument.setVersion(0L);
+        }
+        try {
+            return debtRepository.save(debtDocument);
+        } catch (OptimisticLockingFailureException e) {
+            throw BaseException.conflict("error.debt.concurrent_request");
+        }
     }
 
     public void delete(final String id) {

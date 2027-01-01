@@ -196,10 +196,11 @@ class DebtPaymentRulesTest {
     }
 
     @Test
-    @DisplayName("editing a debt keeps its payment status and creation date")
+    @DisplayName("editing a debt keeps its payment status, creation date and version")
     void update_keepsPaymentStatusAndCreationDate() {
         final DebtDocument debt = debt(PaymentPeriodType.MONTHLY, 12);
         debt.setCreatedDate(now.minusMonths(3));
+        debt.setVersion(7L);
         pay("1000", null);
         final UpdateDebtRequest request = UpdateDebtRequest.builder()
                 .id(DEBT).name("Renamed").categoryId(CATEGORY).amount(debt.getAmount()).build();
@@ -211,6 +212,7 @@ class DebtPaymentRulesTest {
 
         assertThat(converted.getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
         assertThat(converted.getCreatedDate()).isEqualTo(debt.getCreatedDate());
+        assertThat(converted.getVersion()).isEqualTo(7L);
     }
 
     private DebtDocument debt(final PaymentPeriodType type, final Integer installments) {
