@@ -160,11 +160,12 @@ class DebtRepositoryServiceTest {
         }
 
         @Test
-        @DisplayName("findDueAutoPayments returns auto-payment debts with past next-auto-payment date")
+        @DisplayName("findDueAutoPayments returns active auto-payment debts with past next-auto-payment date")
         void findDueAutoPayments_returnsDebts() {
             final LocalDateTime now = LocalDateTime.now();
             final List<DebtDocument> debts = List.of(buildDebt());
-            when(debtRepository.findByAutoPaymentTrueAndNextAutoPaymentDateLessThanEqual(now))
+            when(debtRepository.findByStatusAndAutoPaymentTrueAndNextAutoPaymentDateLessThanEqual(
+                    DebtStatus.ACTIVE, now))
                     .thenReturn(debts);
             assertThat(debtRepositoryService.findDueAutoPayments(now)).isEqualTo(debts);
         }

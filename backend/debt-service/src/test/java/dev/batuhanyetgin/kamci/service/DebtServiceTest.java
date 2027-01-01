@@ -1199,9 +1199,8 @@ class DebtServiceTest {
                 ctx.when(RequestContextUtil::getUserId).thenReturn(OWNER_ID);
 
                 final DebtDocument existing = buildDebt(DEBT_ID, OWNER_ID, CAT_ID);
-                final LocalDateTime now = LocalDateTime.now();
-                existing.addPayment(now, now.withDayOfMonth(1).withHour(0).withMinute(0).withSecond(0),
-                        now.withDayOfMonth(1).plusMonths(1).minusDays(1), BigDecimal.TEN);
+                final LocalDateTime start = existing.getFirstPaymentDate();
+                existing.addPayment(start, start, start.plusMonths(1).minusDays(1), BigDecimal.TEN);
                 when(debtRS.findById(DEBT_ID)).thenReturn(existing);
                 when(categoryRS.findById(CAT_ID)).thenReturn(buildCategory(CAT_ID, OWNER_ID));
 

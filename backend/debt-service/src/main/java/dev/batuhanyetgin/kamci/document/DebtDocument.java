@@ -19,6 +19,8 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 @Getter
 @Setter
@@ -98,6 +100,7 @@ public class DebtDocument extends BaseDocument {
                 .periodStart(periodStart)
                 .periodEnd(periodEnd)
                 .amountPaid(currentAmount)
+                .amountDue(this.amount)
                 .build());
         this.payments = updated;
     }
@@ -112,6 +115,73 @@ public class DebtDocument extends BaseDocument {
                 .periodEnd(periodEnd)
                 .build());
         this.payments = updated;
+    }
+
+    /** Total paid in the period [periodStart, periodEnd). A null periodEnd means the period never ends. */
+    public BigDecimal paidAmountIn(final LocalDateTime periodStart, final LocalDateTime periodEnd) {
+        return sumPaid(paymentsIn(periodStart, periodEnd));
+    }
+
+    /** True when the payments of the period [periodStart, periodEnd) cover the amount that was due. */
+    public boolean isSettledIn(final LocalDateTime periodStart, final LocalDateTime periodEnd) {
+        return isSettled(paymentsIn(periodStart, periodEnd));
+    }
+
+    /** True when the period [periodStart, periodEnd) has any record, paid or skipped. */
+    public boolean hasRecordIn(final LocalDateTime periodStart, final LocalDateTime periodEnd) {
+        return !paymentsIn(periodStart, periodEnd).isEmpty();
+    }
+
+    /** Number of fully paid periods. Skipped and partly paid periods do not count. */
+    public int paidInstallmentCount() {
+        return (int) paymentsByPeriod().filter(DebtDocument::isSettled).count();
+    }
+
+    /** Total paid in periods that are not fully paid yet. */
+    public BigDecimal partlyPaidAmount() {
+        return paymentsByPeriod().filter(period -> !isSettled(period))
+                .map(DebtDocument::sumPaid).reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    public boolean isFullyPaid() {
+        final int required = this.paymentPeriodType == PaymentPeriodType.ONE_TIME
+                ? 1 : Objects.requireNonNullElse(this.installmentCount, Integer.MAX_VALUE);
+        return paidInstallmentCount() >= required;
+    }
+
+    private Stream<List<PaymentEmbedded>> paymentsByPeriod() {
+        return payments().filter(p -> periodKey(p) != null)
+                .collect(Collectors.groupingBy(DebtDocument::periodKey)).values().stream();
+    }
+
+    private List<PaymentEmbedded> paymentsIn(final LocalDateTime periodStart, final LocalDateTime periodEnd) {
+        return payments().filter(p -> {
+            final LocalDateTime key = periodKey(p);
+            return key != null && !key.isBefore(periodStart) && (periodEnd == null || key.isBefore(periodEnd));
+        }).toList();
+    }
+
+    private Stream<PaymentEmbedded> payments() {
+        return this.payments == null ? Stream.empty() : this.payments.stream();
+    }
+
+    private static LocalDateTime periodKey(final PaymentEmbedded payment) {
+        return payment.getPeriodStart() != null ? payment.getPeriodStart() : payment.getPaidTime();
+    }
+
+    private static boolean isSettled(final List<PaymentEmbedded> period) {
+        final List<PaymentEmbedded> paid = period.stream().filter(PaymentEmbedded::isPaid).toList();
+        if (paid.isEmpty()) {
+            return false;
+        }
+        final BigDecimal due = paid.get(paid.size() - 1).getAmountDue();
+        // Records without amountDue predate partial payment support and always counted as a full instalment.
+        return due == null || sumPaid(paid).compareTo(due) >= 0;
+    }
+
+    private static BigDecimal sumPaid(final List<PaymentEmbedded> period) {
+        return period.stream().filter(PaymentEmbedded::isPaid).map(PaymentEmbedded::getAmountPaid)
+                .filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     public void updateAmount(final BigDecimal newAmount, final LocalDateTime effectiveFrom) {

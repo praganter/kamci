@@ -1466,11 +1466,10 @@ class _BulkPayDialogState extends ConsumerState<_BulkPayDialog> {
   void _initEntries(Debt debt) {
     if (_initialized) return;
     _initialized = true;
-    final amountStr = debt.amount % 1 == 0
-        ? debt.amount.toInt().toString()
-        : debt.amount.toString();
     final now = DateTime.now();
-    final maxCount = debt.installmentCount;
+    final maxCount = debt.paymentPeriodType == PaymentPeriodType.oneTime
+        ? 1
+        : debt.installmentCount;
     int index = 0;
     while (true) {
       if (maxCount != null && index >= maxCount) break;
@@ -1481,9 +1480,11 @@ class _BulkPayDialogState extends ConsumerState<_BulkPayDialog> {
         index,
       );
       if (date.isAfter(now)) break;
-      final alreadyPaid =
-          index < debt.payments.length && debt.payments[index].paid;
-      if (!alreadyPaid) {
+      final remaining = debt.amount - _paidIn(debt, index);
+      if (remaining >= 0.01) {
+        final amountStr = remaining % 1 == 0
+            ? remaining.toInt().toString()
+            : remaining.toStringAsFixed(2);
         _entries.add(
           _BulkEntry(
             date: date,
@@ -1502,6 +1503,21 @@ class _BulkPayDialogState extends ConsumerState<_BulkPayDialog> {
       e.controller.dispose();
     }
     super.dispose();
+  }
+
+  /// Total already paid in the period that starts at instalment [index].
+  static double _paidIn(Debt debt, int index) {
+    DateTime dateOf(int i) =>
+        _installmentDate(debt.firstPaymentDate, debt.paymentPeriodType, i);
+    final start = dateOf(index);
+    final end = debt.paymentPeriodType == PaymentPeriodType.oneTime
+        ? null
+        : dateOf(index + 1);
+    return debt.payments
+        .where((p) => p.paid && p.paidTime != null)
+        .where((p) => !p.paidTime!.isBefore(start))
+        .where((p) => end == null || p.paidTime!.isBefore(end))
+        .fold(0, (sum, p) => sum + (p.amountPaid ?? debt.amount));
   }
 
   static DateTime _installmentDate(

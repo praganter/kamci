@@ -12,7 +12,7 @@ import org.mapstruct.Mapping;
 public interface DebtDocumentToDebtDetailResponseMapper extends BaseMapper<DebtDocument, DebtDetailResponse> {
 
     @Mapping(target = "paidInstallmentCount",
-            expression = "java(debtDocument.getPayments() != null ? debtDocument.getPayments().size() : 0)")
+            expression = "java(debtDocument.paidInstallmentCount())")
     DebtDetailResponse map(DebtDocument debtDocument);
 
     PaymentHistoryResponse map(PaymentEmbedded paymentEmbedded);

@@ -281,6 +281,30 @@ class DebtReminderSchedulerTest {
             assertThat(captor.getValue().getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
             assertThat(captor.getValue().getNextAutoPaymentDate()).isEqualTo(BASE_TIME.plusMonths(1));
         }
+
+        @Test
+        @DisplayName("period already partly paid by hand → auto-payment records only the remainder")
+        void partlyPaidPeriod_recordsOnlyRemainder() {
+            final DebtDocument debt = buildAutoPaymentDebt("debt1", PaymentPeriodType.MONTHLY, BASE_TIME, BASE_TIME);
+            debt.addPayment(BASE_TIME, BASE_TIME, BASE_TIME.plusMonths(1).minusDays(1), new BigDecimal("4"));
+            when(debtRS.findDueAutoPayments(any())).thenReturn(List.of(debt));
+
+            scheduler.processReminders();
+
+            assertThat(debt.getPayments()).hasSize(2);
+            assertThat(debt.getPayments().get(1).getAmountPaid()).isEqualByComparingTo("6");
+        }
+
+        @Test
+        @DisplayName("one-time debt → COMPLETED after its auto-payment")
+        void oneTimeDebt_markedCompleted() {
+            final DebtDocument debt = buildAutoPaymentDebt("debt1", PaymentPeriodType.ONE_TIME, BASE_TIME, BASE_TIME);
+            when(debtRS.findDueAutoPayments(any())).thenReturn(List.of(debt));
+
+            scheduler.processReminders();
+
+            assertThat(debt.getStatus()).isEqualTo(DebtStatus.COMPLETED);
+        }
     }
 
     // ─── processReminders (overdue flow) ────────────────────────────────────
