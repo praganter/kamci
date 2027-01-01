@@ -7,8 +7,8 @@ the platform layer (gateway, discovery, central config, observability), Kubernet
 
 Kamci was developed in separate private repositories (backend, infrastructure, configuration, Kubernetes manifests
 and the mobile app). They were merged into this monorepo, with their commit histories preserved, only when the project
-was prepared for publication. During that merge the history was rewritten to remove internal hostnames, credentials and
-tooling traces, so commit hashes differ from the originals and some commit messages were normalised.
+was prepared for publication. During that merge the history was rewritten to remove internal hostnames and credentials,
+so commit hashes differ from the originals and some commit messages were normalised.
 
 ## Architecture
 
