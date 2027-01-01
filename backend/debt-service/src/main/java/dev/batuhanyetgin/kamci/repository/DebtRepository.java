@@ -4,6 +4,8 @@ import dev.batuhanyetgin.kamci.document.DebtDocument;
 import dev.batuhanyetgin.kamci.enums.DebtStatus;
 import dev.batuhanyetgin.kamci.enums.PaymentStatus;
 import org.springframework.data.mongodb.repository.MongoRepository;
+import org.springframework.data.mongodb.repository.Query;
+import org.springframework.data.mongodb.repository.Update;
 import org.springframework.stereotype.Repository;
 
 import java.time.LocalDateTime;
@@ -34,4 +36,9 @@ public interface DebtRepository extends MongoRepository<DebtDocument, String> {
             final DebtStatus status, final List<PaymentStatus> paymentStatuses, final LocalDateTime dateTime);
 
     List<DebtDocument> findByStatus(final DebtStatus status);
+
+    /** Gives a debt saved before versions existed its first version. Does nothing when it already has one. */
+    @Query("{ '_id': ?0, 'version': null }")
+    @Update("{ '$set': { 'version': 0 } }")
+    void initVersion(final String id);
 }

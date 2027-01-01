@@ -138,6 +138,7 @@ public class DebtService {
         debtDocument.setAmountHistory(existing.getAmountHistory());
         debtDocument.setPaymentStatus(existing.getPaymentStatus());
         debtDocument.setCreatedDate(existing.getCreatedDate());
+        debtDocument.setVersion(existing.getVersion());
         debtDocument.setNextAutoPaymentDate(existing.getNextAutoPaymentDate());
         setNextReminderDate(debtDocument);
         setNextAutoPaymentDate(debtDocument);
