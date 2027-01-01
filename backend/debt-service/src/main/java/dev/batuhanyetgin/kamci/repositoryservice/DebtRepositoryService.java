@@ -64,7 +64,8 @@ public class DebtRepositoryService {
     }
 
     public List<DebtDocument> findDueAutoPayments(final LocalDateTime now) {
-        return debtRepository.findByAutoPaymentTrueAndNextAutoPaymentDateLessThanEqual(now);
+        return debtRepository.findByStatusAndAutoPaymentTrueAndNextAutoPaymentDateLessThanEqual(
+                DebtStatus.ACTIVE, now);
     }
 
     public List<DebtDocument> findUnpaidManualDueDebts(final LocalDateTime now) {

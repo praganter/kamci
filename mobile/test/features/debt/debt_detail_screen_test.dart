@@ -95,6 +95,45 @@ void main() {
     expect(_posts(api, '/debt/pay/$_id/bulk'), isEmpty);
   });
 
+  testWidgets('Bulk Payment offers what is left of each period', (t) async {
+    final now = DateTime.now();
+    final first = DateTime(now.year, now.month - 2, 1);
+    Map<String, dynamic> paid(DateTime time, double amount) => {
+      'paid': true,
+      'paidTime': time.toIso8601String(),
+      'amountPaid': amount,
+    };
+    final debt = {
+      ...fixture('debt_by_id') as Map<String, dynamic>,
+      'firstPaymentDate': first.toIso8601String(),
+      // Two partial payments fill the first month, one partial is in the second.
+      'payments': [
+        paid(first, 200),
+        paid(first.add(const Duration(days: 3)), 300),
+        paid(DateTime(first.year, first.month + 1, 2), 100),
+      ],
+    };
+    final api = _api()
+        .on('GET /debt/$_id', debt)
+        .on('POST /debt/pay/$_id/bulk', fixture('debt_pay_partial'));
+    await pumpScreen(
+      t,
+      const DebtDetailScreen(id: _id),
+      api: api,
+      userId: _owner,
+      premium: true,
+    );
+    await settle(t);
+    await _openPayments(t);
+    await t.tap(find.text('Bulk Payment'));
+    await settle(t);
+    await t.tap(find.textContaining('(2)'));
+    await settle(t);
+
+    final body = _posts(api, '/debt/pay/$_id/bulk').single.data as List;
+    expect(body.map((e) => (e as Map)['amountPaid']), [400.0, 500.0]);
+  });
+
   testWidgets('set paid installments validates and posts the count', (t) async {
     final api = await _open(t);
     await t.tap(find.byIcon(Icons.playlist_add_check));

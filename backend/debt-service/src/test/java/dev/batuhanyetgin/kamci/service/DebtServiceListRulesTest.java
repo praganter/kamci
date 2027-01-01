@@ -176,8 +176,9 @@ class DebtServiceListRulesTest {
     @Test
     @DisplayName("partial payment in the period → PARTIALLY_PAID")
     void partialPayment() {
-        final var d = debt("d").firstPaymentDate(LocalDateTime.of(2026, 1, 10, 9, 0))
-                .payments(List.of(payment(LocalDateTime.of(2026, 3, 11, 9, 0), false, new BigDecimal("3")))).build();
+        final var d = debt("d").firstPaymentDate(LocalDateTime.of(2026, 1, 10, 9, 0)).build();
+        d.addPayment(LocalDateTime.of(2026, 3, 11, 9, 0), LocalDateTime.of(2026, 3, 10, 9, 0),
+                LocalDateTime.of(2026, 4, 9, 9, 0), new BigDecimal("3"));
 
         assertThat(statusOf(d).getPaymentStatus()).isEqualTo(PaymentStatus.PARTIALLY_PAID);
     }

@@ -27,8 +27,8 @@ public interface DebtRepository extends MongoRepository<DebtDocument, String> {
     List<DebtDocument> findByStatusAndPaymentStatusInAndReminderEnabledTrueAndNextReminderDateLessThanEqual(
             final DebtStatus status, final List<PaymentStatus> paymentStatuses, final LocalDateTime dateTime);
 
-    List<DebtDocument> findByAutoPaymentTrueAndNextAutoPaymentDateLessThanEqual(
-            final LocalDateTime dateTime);
+    List<DebtDocument> findByStatusAndAutoPaymentTrueAndNextAutoPaymentDateLessThanEqual(
+            final DebtStatus status, final LocalDateTime dateTime);
 
     List<DebtDocument> findByStatusAndPaymentStatusInAndAutoPaymentFalseAndFirstPaymentDateLessThanEqual(
             final DebtStatus status, final List<PaymentStatus> paymentStatuses, final LocalDateTime dateTime);

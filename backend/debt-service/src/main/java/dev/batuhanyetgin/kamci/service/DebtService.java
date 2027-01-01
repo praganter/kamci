@@ -136,6 +136,8 @@ public class DebtService {
         DebtDocument debtDocument = debtMapper.convert(request);
         debtDocument.setPayments(existing.getPayments());
         debtDocument.setAmountHistory(existing.getAmountHistory());
+        debtDocument.setPaymentStatus(existing.getPaymentStatus());
+        debtDocument.setCreatedDate(existing.getCreatedDate());
         debtDocument.setNextAutoPaymentDate(existing.getNextAutoPaymentDate());
         setNextReminderDate(debtDocument);
         setNextAutoPaymentDate(debtDocument);
@@ -165,48 +167,18 @@ public class DebtService {
         final LocalDateTime now = LocalDateTime.now(PaymentPeriodUtil.APP_ZONE);
         final LocalDateTime effectiveTime = (request != null && request.getPaidTime() != null)
                 ? request.getPaidTime() : now;
-        final boolean isHistorical = effectiveTime.isBefore(now.minusSeconds(1));
 
         if (existing.getFirstPaymentDate() != null
                 && effectiveTime.isBefore(existing.getFirstPaymentDate())) {
             throw BaseException.badRequest("error.debt.payment_before_start");
         }
 
-        final LocalDateTime periodStart = PaymentPeriodUtil.getPeriodStart(
-                existing.getFirstPaymentDate(), existing.getPaymentPeriodType(), effectiveTime);
-        final boolean alreadyPaidThisPeriod = existing.getPayments().stream()
-                .anyMatch(p -> p.isPaid() && p.getPaidTime() != null
-                        && !p.getPaidTime().isBefore(periodStart));
-        if (alreadyPaidThisPeriod) {
+        final Period period = periodOf(existing, effectiveTime);
+        if (existing.isSettledIn(period.start(), period.end())) {
             throw BaseException.conflict("error.debt.already_paid_this_period");
         }
-
-        final int originalDay = existing.getFirstPaymentDate() != null
-                ? existing.getFirstPaymentDate().getDayOfMonth() : 1;
-        final LocalDateTime rawPeriodEnd = PaymentPeriodUtil.getPeriodEnd(
-                periodStart, existing.getPaymentPeriodType(), originalDay);
-        final LocalDateTime periodEnd = rawPeriodEnd != null ? rawPeriodEnd.minusDays(1) : null;
-        final BigDecimal amount = (request != null && request.getAmountPaid() != null)
-                ? request.getAmountPaid()
-                : existing.getAmount();
-        if (amount.compareTo(existing.getAmount()) > 0) {
-            throw BaseException.badRequest("error.debt.overpayment");
-        }
-        existing.addPayment(effectiveTime, periodStart, periodEnd, amount);
-
-        final boolean isFullPayment = amount.compareTo(existing.getAmount()) >= 0;
-        if (!isHistorical) {
-            existing.setPaymentStatus(isFullPayment ? PaymentStatus.PAID : PaymentStatus.PARTIALLY_PAID);
-        }
-
-        if (existing.getPaymentPeriodType() == PaymentPeriodType.ONE_TIME
-                || (existing.getInstallmentCount() != null
-                        && existing.getPayments().size() >= existing.getInstallmentCount())) {
-            existing.setStatus(DebtStatus.COMPLETED);
-            log.info("Debt {} marked as COMPLETED — all {} installments paid", id, existing.getInstallmentCount());
-        } else {
-            log.info("Payment recorded for debt {}. Payment status: {}", id, existing.getPaymentStatus());
-        }
+        recordPayment(existing, effectiveTime, period, request != null ? request.getAmountPaid() : null);
+        refreshStatuses(existing, now);
 
         final DebtDocument updated = debtRS.update(existing);
         log.info("Payment recorded for debt: {}", id);
@@ -240,20 +212,11 @@ public class DebtService {
             throw BaseException.badRequest("error.debt.payment_before_start");
         }
 
-        final LocalDateTime periodStart = PaymentPeriodUtil.getPeriodStart(
-                existing.getFirstPaymentDate(), existing.getPaymentPeriodType(), effectiveTime);
-        final boolean periodAlreadyRecorded = existing.getPayments().stream()
-                .anyMatch(p -> p.getPaidTime() != null && !p.getPaidTime().isBefore(periodStart));
-        if (periodAlreadyRecorded) {
+        final Period period = periodOf(existing, effectiveTime);
+        if (existing.hasRecordIn(period.start(), period.end())) {
             throw BaseException.conflict("error.debt.period_already_recorded");
         }
-
-        final int originalDay = existing.getFirstPaymentDate() != null
-                ? existing.getFirstPaymentDate().getDayOfMonth() : 1;
-        final LocalDateTime rawPeriodEnd = PaymentPeriodUtil.getPeriodEnd(
-                periodStart, existing.getPaymentPeriodType(), originalDay);
-        final LocalDateTime periodEnd = rawPeriodEnd != null ? rawPeriodEnd.minusDays(1) : null;
-        existing.skipPayment(effectiveTime, periodStart, periodEnd);
+        existing.skipPayment(effectiveTime, period.start(), period.lastDay());
 
         if (!isHistorical && existing.getPaymentStatus() == PaymentStatus.OVERDUE) {
             existing.setPaymentStatus(PaymentStatus.UNPAID);
@@ -282,8 +245,6 @@ public class DebtService {
         }
 
         final LocalDateTime now = LocalDateTime.now(PaymentPeriodUtil.APP_ZONE);
-        final int originalDay = existing.getFirstPaymentDate() != null
-                ? existing.getFirstPaymentDate().getDayOfMonth() : 1;
 
         final List<PayDebtRequest> sorted = requests.stream()
                 .sorted(Comparator.comparing(r -> r.getPaidTime() != null ? r.getPaidTime() : now))
@@ -300,42 +261,13 @@ public class DebtService {
                 throw BaseException.badRequest("error.debt.payment_before_start");
             }
 
-            final LocalDateTime periodStart = PaymentPeriodUtil.getPeriodStart(
-                    existing.getFirstPaymentDate(), existing.getPaymentPeriodType(), effectiveTime);
-            final boolean alreadyPaid = existing.getPayments().stream()
-                    .anyMatch(p -> p.isPaid() && p.getPaidTime() != null
-                            && !p.getPaidTime().isBefore(periodStart));
-            if (alreadyPaid) {
+            final Period period = periodOf(existing, effectiveTime);
+            if (existing.isSettledIn(period.start(), period.end())) {
                 continue;
             }
-
-            final LocalDateTime rawPeriodEnd = PaymentPeriodUtil.getPeriodEnd(
-                    periodStart, existing.getPaymentPeriodType(), originalDay);
-            final LocalDateTime periodEnd = rawPeriodEnd != null ? rawPeriodEnd.minusDays(1) : null;
-            final BigDecimal amount = req.getAmountPaid() != null
-                    ? req.getAmountPaid() : existing.getAmount();
-            if (amount.compareTo(existing.getAmount()) > 0) {
-                throw BaseException.badRequest("error.debt.overpayment");
-            }
-            existing.addPayment(effectiveTime, periodStart, periodEnd, amount);
+            recordPayment(existing, effectiveTime, period, req.getAmountPaid());
         }
-
-        if (existing.getInstallmentCount() != null
-                && existing.getPayments().size() >= existing.getInstallmentCount()) {
-            existing.setStatus(DebtStatus.COMPLETED);
-            log.info("Debt {} marked as COMPLETED after bulk payment", id);
-        } else {
-            final LocalDateTime latestEffective = sorted.stream()
-                    .map(r -> r.getPaidTime() != null ? r.getPaidTime() : now)
-                    .max(Comparator.naturalOrder()).orElse(now);
-            final boolean isHistorical = latestEffective.isBefore(now.minusSeconds(1));
-            if (!isHistorical) {
-                final boolean anyPartial = existing.getPayments().stream()
-                        .anyMatch(p -> p.isPaid() && p.getAmountPaid() != null
-                                && p.getAmountPaid().compareTo(existing.getAmount()) < 0);
-                existing.setPaymentStatus(anyPartial ? PaymentStatus.PARTIALLY_PAID : PaymentStatus.PAID);
-            }
-        }
+        refreshStatuses(existing, now);
 
         final DebtDocument updated = debtRS.update(existing);
         log.info("Bulk payment ({} entries) recorded for debt: {}", sorted.size(), id);
@@ -368,29 +300,60 @@ public class DebtService {
         LocalDateTime periodStart = existing.getFirstPaymentDate();
 
         for (int i = 0; i < request.getCount(); i++) {
-            final LocalDateTime ps = periodStart;
-            final boolean alreadyRecorded = existing.getPayments().stream()
-                    .anyMatch(p -> p.getPeriodStart() != null && p.getPeriodStart().equals(ps));
-
-            if (!alreadyRecorded) {
-                final LocalDateTime rawEnd = PaymentPeriodUtil.getPeriodEnd(
-                        ps, existing.getPaymentPeriodType(), originalDay);
-                final LocalDateTime pe = rawEnd != null ? rawEnd.minusDays(1) : null;
-                existing.addPayment(ps, ps, pe, existing.getAmount());
+            final Period period = new Period(periodStart, PaymentPeriodUtil.getPeriodEnd(
+                    periodStart, existing.getPaymentPeriodType(), originalDay));
+            if (!existing.isSettledIn(period.start(), period.end())) {
+                recordPayment(existing, periodStart, period, null);
             }
             periodStart = PaymentPeriodUtil.advanceDate(periodStart, existing.getPaymentPeriodType(), originalDay);
             if (periodStart == null) break;
         }
 
-        if (existing.getInstallmentCount() != null
-                && existing.getPayments().size() >= existing.getInstallmentCount()) {
-            existing.setStatus(DebtStatus.COMPLETED);
-            log.info("Debt {} marked as COMPLETED after setting {} paid installments", id, request.getCount());
-        }
+        refreshStatuses(existing, LocalDateTime.now(PaymentPeriodUtil.APP_ZONE));
 
         final DebtDocument updated = debtRS.update(existing);
         log.info("Set {} paid installments for debt: {}", request.getCount(), id);
         return DebtResponse.builder().debt(debtMapper.convert(updated)).build();
+    }
+
+    /** A payment period. End is exclusive, and null for one-time debts. */
+    private record Period(LocalDateTime start, LocalDateTime end) {
+        LocalDateTime lastDay() {
+            return end != null ? end.minusDays(1) : null;
+        }
+    }
+
+    private Period periodOf(final DebtDocument debt, final LocalDateTime time) {
+        final int originalDay = debt.getFirstPaymentDate() != null
+                ? debt.getFirstPaymentDate().getDayOfMonth() : 1;
+        final LocalDateTime start = PaymentPeriodUtil.getPeriodStart(
+                debt.getFirstPaymentDate(), debt.getPaymentPeriodType(), time);
+        return new Period(start, PaymentPeriodUtil.getPeriodEnd(start, debt.getPaymentPeriodType(), originalDay));
+    }
+
+    /** Records a payment for the period. Without an amount it pays whatever is left. */
+    private void recordPayment(final DebtDocument debt, final LocalDateTime paidTime,
+                               final Period period, final BigDecimal requestedAmount) {
+        final BigDecimal remaining = debt.getAmount()
+                .subtract(debt.paidAmountIn(period.start(), period.end())).max(BigDecimal.ZERO);
+        final BigDecimal amount = requestedAmount != null ? requestedAmount : remaining;
+        if (amount.compareTo(remaining) > 0) {
+            throw BaseException.badRequest("error.debt.overpayment");
+        }
+        debt.addPayment(paidTime, period.start(), period.lastDay(), amount);
+    }
+
+    private void refreshStatuses(final DebtDocument debt, final LocalDateTime now) {
+        final Period current = periodOf(debt, now);
+        if (debt.isSettledIn(current.start(), current.end())) {
+            debt.setPaymentStatus(PaymentStatus.PAID);
+        } else if (debt.paidAmountIn(current.start(), current.end()).signum() > 0) {
+            debt.setPaymentStatus(PaymentStatus.PARTIALLY_PAID);
+        }
+        if (debt.isFullyPaid()) {
+            debt.setStatus(DebtStatus.COMPLETED);
+            log.info("Debt {} marked as COMPLETED", debt.getId());
+        }
     }
 
     public DebtDetailResponse getById(final String id) {
@@ -461,8 +424,6 @@ public class DebtService {
                                         && isPaymentDueInMonth(debt, monthStart, monthEnd)))
                                 .map(debt -> {
                                     final PaymentStatus status = calculatePaymentStatusAt(debt, referenceTime);
-                                    final int paidCount = (int) debt.getPayments().stream()
-                                            .filter(PaymentEmbedded::isPaid).count();
                                     final boolean hasReminder = debt.getNextReminderDate() != null
                                             && debt.getNextReminderDate().isAfter(now);
                                     final LocalDateTime nextDueDate = PaymentPeriodUtil.getNextDueDate(
@@ -473,7 +434,7 @@ public class DebtService {
                                             .categoryId(debt.getCategoryId())
                                             .nextDueDate(nextDueDate)
                                             .installmentCount(debt.getInstallmentCount())
-                                            .paidCount(paidCount)
+                                            .paidCount(debt.paidInstallmentCount())
                                             .paymentPeriodType(debt.getPaymentPeriodType())
                                             .amount(debt.getAmount())
                                             .currency(debt.getCurrency())
@@ -570,26 +531,13 @@ public class DebtService {
             return debt.getPaymentStatus();
         }
 
-        final LocalDateTime periodStart = PaymentPeriodUtil.getPeriodStart(
-                debt.getFirstPaymentDate(), debt.getPaymentPeriodType(), referenceTime);
-
-        final List<PaymentEmbedded> currentPeriodPayments = debt.getPayments().stream()
-                .filter(p -> p.getPaidTime() != null && !p.getPaidTime().isBefore(periodStart))
-                .toList();
-
-        if (currentPeriodPayments.isEmpty()) {
-            return debt.getPaymentStatus(); // Returns UNPAID or OVERDUE from document
-        }
-
-        final boolean hasFullPayment = currentPeriodPayments.stream().anyMatch(PaymentEmbedded::isPaid);
-        if (hasFullPayment) {
+        final Period period = periodOf(debt, referenceTime);
+        if (debt.isSettledIn(period.start(), period.end())) {
             return PaymentStatus.PAID;
         }
-
-        final boolean hasPartialPayment = currentPeriodPayments.stream()
-                .anyMatch(p -> p.getAmountPaid() != null && p.getAmountPaid().compareTo(BigDecimal.ZERO) > 0);
-
-        return hasPartialPayment ? PaymentStatus.PARTIALLY_PAID : debt.getPaymentStatus();
+        return debt.paidAmountIn(period.start(), period.end()).signum() > 0
+                ? PaymentStatus.PARTIALLY_PAID
+                : debt.getPaymentStatus(); // Returns UNPAID or OVERDUE from document
     }
 
     public List<PaymentHistoryResponse> getPaymentHistory(final String id,
@@ -756,7 +704,7 @@ public class DebtService {
 
         final List<DebtProgressItem> debtProgress = debts.stream()
                 .map(d -> {
-                    final long paidInstallments = d.getPayments().stream().filter(PaymentEmbedded::isPaid).count();
+                    final int paidInstallments = d.paidInstallmentCount();
                     final BigDecimal allTimePaid = d.getPayments().stream()
                             .filter(PaymentEmbedded::isPaid)
                             .map(p -> p.getAmountPaid() != null ? p.getAmountPaid() : BigDecimal.ZERO)
@@ -772,6 +720,7 @@ public class DebtService {
                     final BigDecimal remaining = totalInstallments != null
                             ? debtAmount.multiply(BigDecimal.valueOf(
                                     Math.max(0, totalInstallments - paidInstallments)))
+                                    .subtract(d.partlyPaidAmount()).max(BigDecimal.ZERO)
                             : null;
                     return DebtProgressItem.builder()
                             .debtId(d.getId())
@@ -780,7 +729,7 @@ public class DebtService {
                             .totalAmount(debtAmount)
                             .totalPaid(allTimePaid)
                             .remainingAmount(remaining)
-                            .paidInstallments((int) paidInstallments)
+                            .paidInstallments(paidInstallments)
                             .totalInstallments(totalInstallments)
                             .completionPercentage(completionPct)
                             .status(d.getStatus())

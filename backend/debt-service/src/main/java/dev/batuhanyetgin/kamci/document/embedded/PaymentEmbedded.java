@@ -22,4 +22,7 @@ public class PaymentEmbedded extends BaseMongoDocument {
     private LocalDateTime periodEnd;
 
     private BigDecimal amountPaid;
+
+    /** The debt amount when this payment was recorded. Null on records older than this field. */
+    private BigDecimal amountDue;
 }

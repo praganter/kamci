@@ -15,6 +15,7 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -192,11 +193,9 @@ public class DebtReminderScheduler {
                                         final AtomicInteger success, final AtomicInteger failure) {
         recordAutoPayment(debt, now);
 
-        if (debt.getInstallmentCount() != null
-                && debt.getPayments().size() >= debt.getInstallmentCount()) {
+        if (debt.isFullyPaid()) {
             debt.setStatus(DebtStatus.COMPLETED);
-            log.info("Debt {} marked as COMPLETED after auto-payment — all {} installments paid",
-                    debt.getId(), debt.getInstallmentCount());
+            log.info("Debt {} marked as COMPLETED after auto-payment", debt.getId());
         } else {
             advanceNextAutoPaymentDate(debt);
         }
@@ -250,7 +249,11 @@ public class DebtReminderScheduler {
         final int originalDay = debt.getFirstPaymentDate().getDayOfMonth();
         final LocalDateTime periodEnd = PaymentPeriodUtil.getPeriodEnd(
                 periodStart, debt.getPaymentPeriodType(), originalDay);
-        debt.addPayment(now, periodStart, periodEnd, debt.getAmount());
+        // The period can already hold manual payments if auto-payment was switched on later.
+        if (!debt.isSettledIn(periodStart, periodEnd)) {
+            debt.addPayment(now, periodStart, periodEnd,
+                    debt.getAmount().subtract(debt.paidAmountIn(periodStart, periodEnd)).max(BigDecimal.ZERO));
+        }
         debt.setPaymentStatus(PaymentStatus.PAID);
         log.info("Auto-payment recorded for debt: {}", debt.getId());
     }
